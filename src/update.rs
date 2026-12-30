@@ -33,6 +33,11 @@ impl Update {
         u
     }
 
+    /// The file that is there now is fine as it is.
+    pub fn accept(&mut self) {
+        (self.known, self.seen) = (self.stamp(), None);
+    }
+
     fn stamp(&self) -> Option<Stamp> {
         let m = std::fs::metadata(&self.file).ok()?;
         Some((m.modified().ok()?, m.len()))

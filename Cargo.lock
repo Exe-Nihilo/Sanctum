@@ -15,8 +15,13 @@ version = "0.1.0"
 dependencies = [
  "kit",
  "theme",
+ "update",
 ]
 
 [[package]]
 name = "theme"
+version = "0.1.0"
+
+[[package]]
+name = "update"
 version = "0.1.0"

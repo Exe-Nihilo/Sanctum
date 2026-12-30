@@ -50,6 +50,8 @@ pub struct Config {
     pub replace_taskbar: bool,
     pub theme_windows: bool,
     pub theme_titles: bool,
+    /// Once a day.
+    pub look_for_updates: bool,
     /// Each background sound: how loud, and whether it plays with the rest.
     pub ambience: [(u8, bool); ambience::COUNT],
     pub ambience_volume: u8,
@@ -288,7 +290,7 @@ pub fn label<T: Copy + PartialEq>(now: T, all: &[(T, &str, &'static str)]) -> &'
 
 impl Default for Config {
     fn default() -> Self {
-        Self { side: Side::Bottom, bar_height: 36, icon_size: 20, floating: false, auto_hide: false, open_delay: 250, back: Backdrop::Auto, justify: Justify::Spaces, long_date: false, cut_white: true, section_gap: 8, end_padding: 12, layout: layout::PRESETS[0].1.to_vec(), app_order: vec![], app_groups: vec![], tray_on_bar: vec![], all_monitors: true, clock_24h: false, replace_taskbar: true, theme_windows: true, theme_titles: true, ambience: std::array::from_fn(|n| (ambience::SOUNDS[n].3, ["rain", "thunder", "fire"].contains(&ambience::SOUNDS[n].0))), ambience_volume: 60, ambience_on: false, theme_explorer: false, see_through: vec![], rest: 100, never_fade: vec![], symbols: vec![], keys: vec![(Bind::Menu, "Win+Enter".into()), (Bind::App(Role::Files), "Win+E".into()), (Bind::Desk(0), "Win+1".into()), (Bind::Desk(1), "Win+2".into()), (Bind::Desk(2), "Win+3".into()), (Bind::Desk(3), "Win+4".into()), (Bind::TakeTo(0), "Win+Shift+1".into()), (Bind::TakeTo(1), "Win+Shift+2".into()), (Bind::TakeTo(2), "Win+Shift+3".into()), (Bind::TakeTo(3), "Win+Shift+4".into())], windows_keys: vec![], win_alone: Alone::Start, default_apps: vec![], menu_sizes: [None; 2], pins: None, used: vec![] }
+        Self { side: Side::Bottom, bar_height: 36, icon_size: 20, floating: false, auto_hide: false, open_delay: 250, back: Backdrop::Auto, justify: Justify::Spaces, long_date: false, cut_white: true, section_gap: 8, end_padding: 12, layout: layout::PRESETS[0].1.to_vec(), app_order: vec![], app_groups: vec![], tray_on_bar: vec![], all_monitors: true, clock_24h: false, replace_taskbar: true, theme_windows: true, theme_titles: true, look_for_updates: true, ambience: std::array::from_fn(|n| (ambience::SOUNDS[n].3, ["rain", "thunder", "fire"].contains(&ambience::SOUNDS[n].0))), ambience_volume: 60, ambience_on: false, theme_explorer: false, see_through: vec![], rest: 100, never_fade: vec![], symbols: vec![], keys: vec![(Bind::Menu, "Win+Enter".into()), (Bind::App(Role::Files), "Win+E".into()), (Bind::Desk(0), "Win+1".into()), (Bind::Desk(1), "Win+2".into()), (Bind::Desk(2), "Win+3".into()), (Bind::Desk(3), "Win+4".into()), (Bind::TakeTo(0), "Win+Shift+1".into()), (Bind::TakeTo(1), "Win+Shift+2".into()), (Bind::TakeTo(2), "Win+Shift+3".into()), (Bind::TakeTo(3), "Win+Shift+4".into())], windows_keys: vec![], win_alone: Alone::Start, default_apps: vec![], menu_sizes: [None; 2], pins: None, used: vec![] }
     }
 }
 
@@ -439,6 +441,7 @@ impl Config {
             }),
             ambience_volume: n("ambience", "volume", d.ambience_volume as i32, 0.0, 100.0) as u8,
             ambience_on: b("ambience", "on", false),
+            look_for_updates: b("updates", "look_for_updates", d.look_for_updates),
             theme_titles: b("windows", "theme_title_bars", d.theme_titles),
             rest: n("windows", "unused_opacity", d.rest as i32, 30.0, 100.0) as u8,
             symbols: obj(j.get("bar").get("app_symbols")).iter().filter_map(|(k, v)| Some((apps::stable(k), v.str()?.to_owned()))).collect(),
@@ -504,6 +507,7 @@ impl Config {
         for (s, (volume, on)) in ambience::SOUNDS.iter().zip(self.ambience) {
             j.set(&["ambience", s.0], theme::json::obj([("volume", (volume as f64).into()), ("on", on.into())]));
         }
+        j.set(&["updates", "look_for_updates"], self.look_for_updates.into());
         j.set(&["windows", "theme_title_bars"], self.theme_titles.into());
         j.set(&["bar", "app_symbols"], Json::Obj(self.symbols.iter().map(|(k, n)| (k.clone(), n.as_str().into())).collect()));
         j.set(&["windows", "unused_opacity"], (self.rest as f64).into());

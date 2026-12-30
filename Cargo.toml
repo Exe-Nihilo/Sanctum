@@ -9,6 +9,7 @@ edition = "2024"
 [dependencies]
 kit = { path = "../common/kit" }
 theme = { path = "../common/theme" }
+update = { path = "../common/update" }
 
 [profile.release]
 debug = 1

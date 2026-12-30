@@ -75,11 +75,31 @@ After a change to one of these, build the programs that use it too.
   stays away while you work on another one. Win+Enter still opens the menu.
   Nothing of the shell is shown or moved above it, because some games then leave
   full screen and minimise. Full screen and maximised windows get no border.
-- **Updates**: the shell watches its own file. A few seconds after a new build
+- **New builds**: the shell watches its own file. A few seconds after a new build
   it checks that the build starts, then restarts into it. It waits while a menu
   is open or a program is full screen. "Restart the shell" is in Settings > General.
 - **Quit** is in Settings > General. The Windows taskbar comes back when the
   shell ends, even after a crash: a second small process waits for that.
+
+## Updates
+
+Once a day Sanctum looks for a newer release on GitHub and says so. "Update to ..."
+in the menu downloads it, checks its signature and puts it in place; the shell then
+restarts into it, but not while a menu is open or a program is full screen. "Look for
+updates once a day" in Settings > General turns the looking off. A shell built from
+source is left alone and doesn't have these lines.
+
+The old version starts the new one and watches it for half a minute. If the new one
+crashes, hangs or shows no bar, the old one goes back to its place and says so.
+
+To make a release:
+
+1. Raise the version in `Cargo.toml`, commit it, and push it with a tag of the same
+   version: `git tag v0.2.0`, then `git push origin master v0.2.0`.
+2. GitHub tests and builds it and makes a draft under Releases. Download
+   `sanctum.exe` from there.
+3. `.\release.ps1 <the download>` signs it and writes `update.txt` next to it.
+4. Add `update.txt` to the draft and publish it.
 
 ## Keybinds
 

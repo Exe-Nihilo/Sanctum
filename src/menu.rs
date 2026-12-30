@@ -192,6 +192,7 @@ pub enum Toggle {
     /// Whether the app whose menu is open fades when it's not in use.
     Fades,
     Autostart,
+    LookDaily,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -251,6 +252,8 @@ pub enum Act {
     /// Puts an app's icon in a section of the bar; None makes a new one.
     Section(String, Option<u8>),
     Back,
+    /// Looks for a new version of the shell, or installs it.
+    Update,
     Restart,
     Quit,
 }

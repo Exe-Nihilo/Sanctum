@@ -3,6 +3,7 @@
 //!   sanctum             run the shell
 //!   sanctum --preview   show it without changing anything in Windows
 //!   sanctum --restore   undo every change made to Windows
+//!   sanctum --trial     starts a new version and watches it (see updates.rs)
 
 #![windows_subsystem = "windows"]
 
@@ -16,6 +17,7 @@ mod menu;
 mod perf;
 mod tray;
 mod update;
+mod updates;
 
 use bar::{Bar, Carry, Hit, Status, Tip, View};
 use config::{Alone, App, Backdrop, Bind, Config, Pin, Role, Side};
@@ -277,6 +279,7 @@ struct Shell {
     explorer_due: Option<Instant>,
     explorer_done: String,
     update: update::Update,
+    updates: ::update::Updates,
     /// Processes that must end before a new copy can take over.
     guards: Vec<u32>,
     problems: Receiver<String>,
@@ -387,6 +390,7 @@ impl Shell {
             explorer_due: Some(Instant::now()),
             explorer_done: String::new(),
             update: update::Update::new(std::env::current_exe().unwrap_or_default()),
+            updates: updates::new(),
             guards: vec![],
             problems,
             problems_to,
@@ -424,6 +428,7 @@ impl Shell {
             }
         }
         self.read_plans();
+        self.start_updates();
         self.foreground(unsafe { GetForegroundWindow() });
         self.tick();
     }
@@ -1070,6 +1075,7 @@ impl Shell {
         self.make_room_for_fullscreen();
         self.auto_hide();
         self.update_explorer();
+        self.poll_updates();
         if self.ticks % 4 == 0 {
             self.look_for_update();
         }
@@ -1537,6 +1543,7 @@ impl Shell {
                     ]
                     .map(|i| i.with(More::Card)),
                 );
+                v.extend(self.update_card());
                 let mut n = SystemTime::default();
                 // SAFETY: fills in one struct.
                 unsafe { GetLocalTime(&mut n) };
@@ -1816,7 +1823,7 @@ impl Shell {
             }
             Page::Settings => {
                 let c = &self.cfg;
-                vec![
+                let mut v = vec![
                     Item::head("Windows"),
                     b("\u{E90F}", "Replace the Windows taskbar", c.replace_taskbar, Toggle::ReplaceTaskbar),
                     b("\u{E737}", "Theme window borders", c.theme_windows, Toggle::ThemeWindows),
@@ -1830,7 +1837,9 @@ impl Shell {
                     i("\u{E70F}", "Edit the settings file", "config.json", self.edit(&config::dir().join("config.json"))),
                     i("\u{E72C}", "Restart the shell", "", Act::Restart),
                     i("\u{E711}", "Quit the shell", "brings the Windows taskbar back", Act::Quit),
-                ]
+                ];
+                v.extend(self.update_items());
+                v
             }
             Page::Keys => self.key_items(false),
             Page::Defaults => {
@@ -2490,6 +2499,7 @@ impl Shell {
                     desktop::plain_titles();
                 }
             }
+            Toggle::LookDaily => c.look_for_updates = !c.look_for_updates,
             Toggle::ThemeExplorer => c.theme_explorer = !c.theme_explorer,
             Toggle::Autostart => {
                 if !self.preview {
@@ -2784,6 +2794,7 @@ impl Shell {
                 fileops::clip_text(self.bars.first().map_or(0, |b| b.hwnd), &s);
                 self.say(format!("Copied {s}"));
             }
+            Act::Update => self.update_now(),
             Act::Restart => self.restart(),
             Act::Quit => self.quit(),
             _ => {}
@@ -2804,13 +2815,13 @@ impl Shell {
         match self.update.look() {
             update::News::None => {}
             update::News::Ready => self.restart(),
-            update::News::Broken => self.say("The new build doesn't start, so this version stays"),
+            update::News::Broken => self.reject_update(),
         }
     }
 
     /// Starts the program file again, whatever version it is by now.
     fn restart(&mut self) {
-        let mut c = Command::new(&self.update.file);
+        let mut c = self.successor();
         if self.preview {
             c.arg("--preview");
         }
@@ -3518,6 +3529,7 @@ impl Shell {
                     self.open_menu(p, None);
                 }
                 "mixer" => self.open_mixer(),
+                "update" => self.update_now(),
                 // The mouse's side buttons, over the open menu.
                 "back" | "forward" => {
                     if let Some(w) = self.menu.as_ref().map(|m| m.hwnd) {
@@ -3562,6 +3574,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     match arg(0) {
+        "--trial" => return updates::trial(&args[1..]),
         "--guard" => return desktop::guard(arg(1).parse().unwrap_or(0), arg(2).parse().ok()),
         "--restore" => {
             desktop::show_taskbar(0);
