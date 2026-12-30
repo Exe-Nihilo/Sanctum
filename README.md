@@ -18,11 +18,11 @@ them there.
     Script      terminal
     Grimoire    code editor
 
-They use libraries from this repository and from `common`, which has to be in a
-folder next to this one, not the shell itself:
+They and the shell use libraries from the `common` repository, which has to be in a
+folder next to this one:
 
     kit      drawing, glass, Windows calls, file operations (Satchel, Script)
-    theme    reads, writes and watches the master theme (all of them, in `common`)
+    theme    reads, writes and watches the master theme (all of them)
     icon     draws a program's icon while it is built (Satchel, Script)
 
 After a change to one of these, build the programs that use it too.
@@ -58,7 +58,7 @@ After a change to one of these, build the programs that use it too.
   fireplace, crickets, birds and wind chimes, all at once if you like. A click
   on a name turns it on or off, the slider sets how loud it is, and the top row
   does both for everything. The sounds are worked out while they play
-  (`kit/src/ambience.rs`), so there are no files and nothing repeats. It goes on
+  (`kit/src/ambience.rs` in `common`), so there are no files and nothing repeats. It goes on
   when the shell restarts itself, but never starts with Windows.
 - **Network**: the connection, its address, and Wi-Fi networks to join or leave.
 - **Clock**: a calendar. The arrows or the mouse wheel change the month.
@@ -149,7 +149,7 @@ to the app's own where possible and spread so that few look the same. An app wit
 
 Right-click an app on the bar > **Symbol** to pick another one, or its logo. Type
 to search. Kept in `config.json` under `bar`, `app_symbols`. The list, and which
-apps get what by themselves, is in `kit/src/symbols.rs`.
+apps get what by themselves, is in `kit/src/symbols.rs` in `common`.
 
 White parts of icons are see-through, so the bar shows there. Icons that are mostly
 white stay whole, and in the original style so do those of which only black would be left
@@ -174,7 +174,7 @@ blur this way by itself, so the shell reads the screen behind its own panels
 and draws it. Nothing is
 stored or sent. The opacity setting is the tint of the glass; over a bright
 background it gets stronger by itself, so text stays readable. The shell looks
-behind its panels with the magnifier that is part of Windows (`kit/src/magnify.rs`),
+behind its panels with the magnifier that is part of Windows (`kit/src/magnify.rs` in `common`),
 so they don't flicker in screen sharing and recordings. Large windows
 (Satchel, Grimoire) use Windows' soft blur under the same tint, edge light and
 row colours; Satchel's menus are real glass. That blur fails where a window hangs over the

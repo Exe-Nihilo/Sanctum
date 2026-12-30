@@ -1,9 +1,0 @@
-# Drawing, Windows calls and file operations, shared by Sanctum, Satchel and
-# Script.
-[package]
-name = "kit"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-theme = { path = "../../common/theme" }

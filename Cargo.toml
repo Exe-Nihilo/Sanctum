@@ -1,16 +1,13 @@
-# The shell, and the libraries that Satchel, Script and Grimoire use as well.
-[workspace]
-members = ["kit", "icon"]
-
 [package]
 name = "sanctum"
 version = "0.1.0"
 edition = "2024"
 
-# The theme library is in the "common" repository, in a folder next to this one.
+# The libraries are our own, from the "common" repository, which has to be in a
+# folder next to this one.
 # Policy: no third-party libraries. Windows itself draws and does the rest.
 [dependencies]
-kit = { path = "kit" }
+kit = { path = "../common/kit" }
 theme = { path = "../common/theme" }
 
 [profile.release]
