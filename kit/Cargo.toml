@@ -6,4 +6,4 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-theme = { path = "../theme" }
+theme = { path = "../../common/theme" }

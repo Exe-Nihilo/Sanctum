@@ -18,10 +18,11 @@ them there.
     Script      terminal
     Grimoire    code editor
 
-They use libraries from this repository, not the shell itself:
+They use libraries from this repository and from `common`, which has to be in a
+folder next to this one, not the shell itself:
 
     kit      drawing, glass, Windows calls, file operations (Satchel, Script)
-    theme    reads, writes and watches the master theme (all of them)
+    theme    reads, writes and watches the master theme (all of them, in `common`)
     icon     draws a program's icon while it is built (Satchel, Script)
 
 After a change to one of these, build the programs that use it too.
@@ -245,7 +246,7 @@ copy the theme first.
 Sections other apps add are kept. Omarchy themes work too: put a folder with
 its `colors.toml` in `~/.config/omarchy/themes/`.
 
-Rust apps can use the `theme` library in this repository.
+Rust apps can use the `theme` library in the `common` repository.
 
 ## Settings
 
