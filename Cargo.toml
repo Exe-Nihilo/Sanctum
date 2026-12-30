@@ -1,0 +1,16 @@
+# The shell, and the libraries that Satchel, Script and Grimoire use as well.
+[workspace]
+members = ["kit", "theme", "icon"]
+
+[package]
+name = "sanctum"
+version = "0.1.0"
+edition = "2024"
+
+# Policy: no third-party libraries. Windows itself draws and does the rest.
+[dependencies]
+kit = { path = "kit" }
+theme = { path = "theme" }
+
+[profile.release]
+debug = 1
