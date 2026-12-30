@@ -1216,7 +1216,7 @@ impl Menu {
             let hot = self.on_bar || self.scrolling.is_some();
             // Thin until the mouse is on it.
             let r = Rect { l: bar.r - ((if hot { 7.0 } else { 4.0 }) * s) as i32, ..bar };
-            c.fill(r, r.w() as f32 / 2.0, if hot { t.accent } else { t.fg }, if hot { 0.9 } else { 0.4 });
+            c.fill(r, r.w() as f32 / 2.0, t.accent, if hot { 0.75 } else { 0.35 });
         }
         for (i, f) in self.foot.iter().enumerate() {
             let r = foot(i, &self.foot, w, h, row, pad);
