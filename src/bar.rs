@@ -2,7 +2,7 @@
 
 use crate::{
     apps::Slot,
-    config::Config,
+    config::{Config, Side},
     gfx::{Align, Canvas, GLYPHS, Icons, Source, look, panel},
     layout::{self, Piece, Span},
     lens::Behind,
@@ -50,11 +50,12 @@ pub struct Music {
     pub ambience: bool,
 }
 
-/// Something being dragged: what, where the mouse is, where it would land.
+/// Something being dragged: what, where the mouse is along the bar, and where
+/// it would land.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Carry {
     pub hit: Hit,
-    pub x: i32,
+    pub at: i32,
     pub mark: Option<i32>,
 }
 
@@ -62,6 +63,7 @@ pub struct Bar {
     pub hwnd: H,
     pub monitor: Monitor,
     pub rect: Rect,
+    pub side: Side,
     canvas: Canvas,
     pub hits: Vec<(Rect, Hit)>,
     pub spans: Vec<Span>,
@@ -84,13 +86,43 @@ pub struct Bar {
 pub fn place(m: &Monitor, cfg: &Config, t: &Theme) -> Rect {
     let h = (cfg.bar_height as f32 * m.scale) as i32;
     let gap = if cfg.floating { (t.gap * m.scale) as i32 } else { 0 };
-    let y = if cfg.bar_top { m.area.t + gap } else { m.area.b - gap - h };
-    Rect::new(m.area.l + gap, y, m.area.w() - gap * 2, h)
+    outer(cfg.side, m.area.shrink(gap), 0, h)
 }
 
 /// The thin line that brings back a folded bar.
 pub fn edge(m: &Monitor, cfg: &Config) -> Rect {
-    Rect::new(m.area.l, if cfg.bar_top { m.area.t } else { m.area.b - 2 }, m.area.w(), 2)
+    outer(cfg.side, m.area, 0, 2)
+}
+
+/// A strip of `r` along the side that faces the edge of the screen: this far
+/// from it, and this thick.
+fn outer(side: Side, r: Rect, off: i32, thick: i32) -> Rect {
+    match side {
+        Side::Bottom => Rect { t: r.b - off - thick, b: r.b - off, ..r },
+        Side::Top => Rect { t: r.t + off, b: r.t + off + thick, ..r },
+        Side::Left => Rect { l: r.l + off, r: r.l + off + thick, ..r },
+        Side::Right => Rect { l: r.r - off - thick, r: r.r - off, ..r },
+    }
+}
+
+/// The side that faces the middle of the screen.
+fn inward(side: Side) -> Side {
+    match side {
+        Side::Bottom => Side::Top,
+        Side::Top => Side::Bottom,
+        Side::Left => Side::Right,
+        Side::Right => Side::Left,
+    }
+}
+
+/// A stretch of `r` in the direction of the bar.
+fn part(side: Side, r: Rect, from: i32, len: i32) -> Rect {
+    if side.upright() { Rect { t: r.t + from, b: r.t + from + len, ..r } } else { Rect { l: r.l + from, r: r.l + from + len, ..r } }
+}
+
+/// The clock of an upright bar, one word to a line. Long months are cut short.
+fn stacked(clock: &str) -> Vec<String> {
+    clock.split_whitespace().map(|w| if w.chars().all(char::is_alphabetic) { w.chars().take(3).collect() } else { w.into() }).collect()
 }
 
 pub struct View<'a> {
@@ -152,11 +184,21 @@ impl View<'_> {
 }
 
 impl Bar {
-    pub fn new(hwnd: H, monitor: Monitor, rect: Rect) -> Self {
-        Self { hwnd, monitor, rect, canvas: Canvas::new(rect.w(), rect.h()), hits: vec![], spans: vec![], hover: None, carry: None, drawn: String::new(), reserved: false, hidden: false, folded: false, knock: None, cut: vec![], shape: (vec![], 0) }
+    pub fn new(hwnd: H, monitor: Monitor, rect: Rect, side: Side) -> Self {
+        Self { hwnd, monitor, rect, side, canvas: Canvas::new(rect.w(), rect.h()), hits: vec![], spans: vec![], hover: None, carry: None, drawn: String::new(), reserved: false, hidden: false, folded: false, knock: None, cut: vec![], shape: (vec![], 0) }
     }
 
-    pub fn resize(&mut self, r: Rect) {
+    /// How far along the bar a point of its window is.
+    pub fn along(&self, x: i32, y: i32) -> i32 {
+        if self.side.upright() { y } else { x }
+    }
+    /// The point that far along, halfway its thickness.
+    pub fn point(&self, at: i32) -> (i32, i32) {
+        if self.side.upright() { (self.rect.w() / 2, at) } else { (at, self.rect.h() / 2) }
+    }
+
+    pub fn resize(&mut self, r: Rect, side: Side) {
+        self.side = side;
         if (r.w(), r.h()) != (self.rect.w(), self.rect.h()) {
             self.canvas = Canvas::new(r.w(), r.h());
         }
@@ -194,17 +236,22 @@ impl Bar {
             return;
         }
         self.drawn = state;
-        let (w, h) = (self.rect.w(), self.rect.h());
+        let (side, upright) = (self.side, self.side.upright());
+        // From here on, `w` is how long the bar is and `h` how thick.
+        let all = Rect::new(0, 0, self.rect.w(), self.rect.h());
+        let (w, h) = if upright { (all.h(), all.w()) } else { (all.w(), all.h()) };
         let px = |n: f32| (n * s).round() as i32;
         let l = &v.cfg.layout;
         let strip = v.cfg.strip();
         let lens = t.blur == Blur::Glass;
         // The part of the glass that is not on this screen has no visible rim.
-        let flush = |r: Rect| if v.cfg.floating { r } else { Rect::new(-60, if v.cfg.bar_top { -60 } else { 0 }, r.w() + 120, r.h() + 60) };
+        let flush = |r: Rect| {
+            let out = |s: Side| if v.cfg.floating || s == inward(side) { 0 } else { 60 };
+            Rect { l: r.l - out(Side::Left), t: r.t - out(Side::Top), r: r.r + out(Side::Right), b: r.b + out(Side::Bottom) }
+        };
         let radius = t.radius * s;
         let c = &mut self.canvas;
         c.clear();
-        let all = Rect::new(0, 0, w, h);
         let line = px(t.border.min(2.0));
         if strip {
             let round = if v.cfg.floating { radius } else { 0.0 };
@@ -218,7 +265,7 @@ impl Bar {
             } else if v.cfg.floating {
                 c.stroke(all, round, t.border * s, t.line());
             } else if line > 0 {
-                c.fill(if v.cfg.bar_top { Rect::new(0, h - line, w, line) } else { Rect::new(0, 0, w, line) }, 0.0, t.line(), 1.0);
+                c.fill(outer(inward(side), all, 0, line), 0.0, t.line(), 1.0);
             }
         }
         let font = t.font_size * s;
@@ -230,6 +277,13 @@ impl Bar {
         let step = (size + px(14.0)).max(h);
         let tray = v.tray_icons();
         let (tray_size, tray_step) = (px(16.0).max(size - px(3.0)), px(16.0).max(size - px(3.0)) + px(10.0));
+        // An upright bar has little room for text: it goes under the icons, in
+        // lines, and gets smaller until the longest one fits.
+        let row = |size: f32| (size * 1.45).round() as i32;
+        let fit = |c: &Canvas, longest: &str| font * ((h - px(6.0)) as f32 / wide(c, font, longest).max(1) as f32).min(1.0);
+        let value = if upright { fit(c, "100%") } else { font };
+        let under = row(value) - px(4.0);
+        let clock = stacked(&v.status.clock);
         let mut widths: Vec<i32> = l
             .iter()
             .map(|p| match p {
@@ -239,6 +293,12 @@ impl Bar {
                 Piece::Gap => h / 2,
                 Piece::Desks => v.status.desks.shown() as i32 * (h * 3 / 4),
                 Piece::Title => px(260.0),
+                Piece::Cpu | Piece::Memory | Piece::Gpu if upright => row(small) + row(value) + px(10.0),
+                Piece::Traffic if upright => row(font) * 2 + px(8.0),
+                Piece::Volume if upright => h + under,
+                Piece::Music if upright => h + if v.status.music.playing && v.status.music.percent.is_some() { under } else { 0 },
+                Piece::Battery if upright => v.status.battery.map_or(0, |_| h + under),
+                Piece::Clock if upright => row(font) * clock.len() as i32 + px(12.0),
                 Piece::Cpu | Piece::Memory | Piece::Gpu => wide(c, small, "GPU") + wide(c, font, "100%") + px(8.0),
                 Piece::Traffic => wide(c, font, "\u{2193}999K \u{2191}999K") + px(12.0),
                 Piece::Tray => h * 3 / 4 + tray.len() as i32 * tray_step,
@@ -253,8 +313,9 @@ impl Bar {
         let boxes = count > 1 || !strip;
         // Glass needs a little air around it to look like glass.
         let inset = if boxes && (strip || !v.cfg.floating) { px(3.0) } else { 0 };
-        let area = Rect { t: inset, b: h - inset, ..all };
-        let round = radius.min(area.h() as f32 / 2.0);
+        // A stretch of the bar, as a box.
+        let lay = |a: i32, b: i32| if upright { Rect { l: inset, t: a, r: h - inset, b } } else { Rect { l: a, t: inset, r: b, b: h - inset } };
+        let round = radius.min((h - inset * 2) as f32 / 2.0);
         let pad = px(3.0) + if boxes { round as i32 / 3 } else if v.cfg.floating { radius as i32 / 3 } else { 0 };
         // Never closer to the ends of the screen than to its edge.
         let end = inset.max(px(v.cfg.end_padding as f32));
@@ -274,18 +335,19 @@ impl Bar {
             *x = (x.0 + end, x.1 + end);
         }
         if boxes && lens && !strip {
-            c.glass(Some(look(t, s, sections.iter().map(|(a, b)| Rect { l: *a, r: *b, ..area }).collect(), round, t.line())));
+            c.glass(Some(look(t, s, sections.iter().map(|(a, b)| lay(*a, *b)).collect(), round, t.line())));
         } else if strip {
             // One background is enough. Neighbours are told apart by a thin
             // line, and sections with room between them need nothing.
             for n in sections.windows(2).filter(|n| n[1].0 - n[0].1 <= gap + px(2.0)) {
                 let (mid, tall) = ((n[0].1 + n[1].0) / 2, h * 2 / 5);
-                c.fill(Rect::new(mid, (h - tall) / 2, px(1.0).max(1), tall), 0.0, t.fg, 0.22);
+                let (at, thin) = ((h - tall) / 2, px(1.0).max(1));
+                c.fill(if upright { Rect::new(at, mid, tall, thin) } else { Rect::new(mid, at, thin, tall) }, 0.0, t.fg, 0.22);
             }
         } else {
             c.glass(None);
             for (a, b) in &sections {
-                let r = Rect { l: *a, r: *b, ..area };
+                let r = lay(*a, *b);
                 c.fill(r, round, t.bg, t.opacity);
                 c.stroke(r, round, (t.border * s).min(2.0 * s), t.line());
             }
@@ -304,30 +366,41 @@ impl Bar {
             }
         };
         for (i, p) in l.iter().enumerate() {
-            let r = Rect { l: spans[i].0, r: spans[i].1, ..area };
-            if r.w() <= 0 {
+            let r = lay(spans[i].0, spans[i].1);
+            let long = spans[i].1 - spans[i].0;
+            if long <= 0 {
                 continue;
             }
             let hit = Hit::Piece(i);
             hits.push((r, hit));
-            // An icon with a value next to it.
+            let first = part(side, r, 0, h.min(long));
+            // An icon with a value next to it, or under it.
             let show = |c: &Canvas, g: &str, color, text: &str| {
                 cell(c, r, hit, false);
-                let gr = Rect { r: r.l + h.min(r.w()), ..r };
-                c.text(gr, Align::Center, GLYPHS, glyph, color, g);
-                if !text.is_empty() {
-                    c.text(Rect { l: gr.r - px(6.0), ..r }, Align::Left, &t.font, font, t.fg, text);
+                c.text(first, Align::Center, GLYPHS, glyph, color, g);
+                if text.is_empty() {
+                } else if upright {
+                    c.text(Rect { t: first.b - px(8.0), b: r.b - px(2.0), ..r }, Align::Center, &t.font, value, t.fg, text);
+                } else {
+                    c.text(Rect { l: first.r - px(6.0), ..r }, Align::Left, &t.font, font, t.fg, text);
                 }
             };
-            let meter = |c: &Canvas, name: &str, value: Option<u8>| {
+            let meter = |c: &Canvas, name: &str, used: Option<u8>| {
                 cell(c, r, hit, false);
                 let inner = Rect { l: r.l + px(4.0), r: r.r - px(4.0), ..r };
-                c.text(inner, Align::Left, &t.font, small, t.quiet(), name);
-                let hot = value.is_some_and(|v| v >= 90);
-                c.text(inner, Align::Right, &t.font, font, if hot { t.ansi[1] } else { t.fg }, &value.map_or("-".into(), |v| format!("{v}%")));
+                let hot = used.is_some_and(|v| v >= 90);
+                let (color, text) = (if hot { t.ansi[1] } else { t.fg }, used.map_or("-".into(), |v| format!("{v}%")));
+                if upright {
+                    let mid = r.t + px(2.0) + row(small);
+                    c.text(Rect { t: r.t + px(2.0), b: mid, ..r }, Align::Center, &t.font, small, t.quiet(), name);
+                    c.text(Rect { t: mid, b: mid + row(value), ..r }, Align::Center, &t.font, value, color, &text);
+                } else {
+                    c.text(inner, Align::Left, &t.font, small, t.quiet(), name);
+                    c.text(inner, Align::Right, &t.font, font, color, &text);
+                }
                 let track = Rect::new(inner.l, r.b - px(4.0), inner.w(), px(2.0).max(1));
                 c.fill(track, 0.0, t.line(), 1.0);
-                c.fill(Rect { r: track.l + track.w() * value.unwrap_or(0) as i32 / 100, ..track }, 0.0, if hot { t.ansi[1] } else { t.accent }, 1.0);
+                c.fill(Rect { r: track.l + track.w() * used.unwrap_or(0) as i32 / 100, ..track }, 0.0, if hot { t.ansi[1] } else { t.accent }, 1.0);
             };
             match p {
                 Piece::Menu => show(c, "\u{E71D}", t.accent, ""),
@@ -354,10 +427,11 @@ impl Bar {
                         // Rises and falls with the sound.
                         let (thin, between, tall) = (px(3.0).max(2), px(2.0).max(1), h * 2 / 5);
                         let n = m.levels.len() as i32;
-                        let left = r.l + (h.min(r.w()) - n * thin - (n - 1) * between) / 2;
+                        let left = first.l + (first.w() - n * thin - (n - 1) * between) / 2;
+                        let floor = (first.t + first.b + tall) / 2;
                         for (k, l) in m.levels.iter().enumerate() {
                             let high = (tall * *l as i32 / LOUD as i32).max(thin);
-                            let bar = Rect::new(left + k as i32 * (thin + between), (h + tall) / 2 - high, thin, high);
+                            let bar = Rect::new(left + k as i32 * (thin + between), floor - high, thin, high);
                             c.fill(bar, thin as f32 / 2.0, t.accent, 1.0);
                         }
                     }
@@ -368,68 +442,90 @@ impl Bar {
                 }
                 Piece::Clock => {
                     cell(c, r, hit, false);
-                    c.text(r, Align::Center, &t.font, font, t.fg, &v.status.clock);
+                    if upright {
+                        // The size of the longest time, so it's the same all day.
+                        let size = fit(c, "00:00");
+                        for (n, word) in clock.iter().enumerate() {
+                            c.text(part(side, r, px(6.0) + n as i32 * row(font), row(font)), Align::Center, &t.font, size, t.fg, word);
+                        }
+                    } else {
+                        c.text(r, Align::Center, &t.font, font, t.fg, &v.status.clock);
+                    }
                 }
+                Piece::Title if upright => c.text_down(Rect { t: r.t + px(4.0), ..r }, Align::Left, &t.font, font, t.quiet(), v.title),
                 Piece::Title => c.text(Rect { l: r.l + px(4.0), ..r }, Align::Left, &t.font, font, t.quiet(), v.title),
                 Piece::Cpu => meter(c, "CPU", Some(v.status.perf.cpu)),
                 Piece::Memory => meter(c, "RAM", Some(v.status.perf.memory)),
                 Piece::Gpu => meter(c, "GPU", v.status.perf.gpu),
                 Piece::Traffic => {
                     cell(c, r, hit, false);
-                    let half = r.w() / 2;
-                    c.text(Rect { l: r.l + px(4.0), r: r.l + half, ..r }, Align::Left, &t.font, font, t.fg, &format!("\u{2193}{}", perf::speed(v.status.perf.down)));
-                    c.text(Rect { l: r.l + half + px(2.0), ..r }, Align::Left, &t.font, font, t.quiet(), &format!("\u{2191}{}", perf::speed(v.status.perf.up)));
+                    let (down, up) = (format!("\u{2193}{}", perf::speed(v.status.perf.down)), format!("\u{2191}{}", perf::speed(v.status.perf.up)));
+                    if upright {
+                        let size = fit(c, "\u{2193}999K");
+                        c.text(part(side, r, px(4.0), row(font)), Align::Center, &t.font, size, t.fg, &down);
+                        c.text(part(side, r, px(4.0) + row(font), row(font)), Align::Center, &t.font, size, t.quiet(), &up);
+                    } else {
+                        let half = r.w() / 2;
+                        c.text(Rect { l: r.l + px(4.0), r: r.l + half, ..r }, Align::Left, &t.font, font, t.fg, &down);
+                        c.text(Rect { l: r.l + half + px(2.0), ..r }, Align::Left, &t.font, font, t.quiet(), &up);
+                    }
                 }
                 Piece::Desks => {
                     let d = v.status.desks;
                     let step = h * 3 / 4;
                     for n in 0..d.shown() {
-                        let r = Rect::new(r.l + n as i32 * step, r.t, step, r.h());
+                        let r = part(side, r, n as i32 * step, step);
                         let on = n == d.now;
                         cell(c, r, Hit::Desk(n), on);
                         // Bright with windows, quiet without.
                         c.text(r, Align::Center, &t.font, font, if on { t.accent } else if d.has_windows(n) { t.fg } else { t.quiet() }, &(n + 1).to_string());
                         if on {
-                            let (mw, mh) = (px(12.0), px(2.0).max(1));
-                            c.fill(Rect::new(r.l + (step - mw) / 2, if v.cfg.bar_top { r.b - px(4.0) } else { r.t + px(2.0) }, mw, mh), 0.0, t.accent, 1.0);
+                            let long = px(12.0);
+                            c.fill(outer(side, part(side, r, (step - long) / 2, long), px(2.0), px(2.0).max(1)), 0.0, t.accent, 1.0);
                         }
                         hits.push((r, Hit::Desk(n)));
                     }
                 }
                 Piece::Tray => {
-                    let button = Rect { r: r.l + h * 3 / 4, ..r };
+                    let button = part(side, r, 0, h * 3 / 4);
                     cell(c, button, hit, false);
-                    c.text(button, Align::Center, GLYPHS, glyph * 0.75, t.accent, if v.cfg.bar_top { "\u{E70D}" } else { "\u{E70E}" });
+                    c.text(button, Align::Center, GLYPHS, glyph * 0.75, t.accent, match side {
+                        Side::Bottom => "\u{E70E}",
+                        Side::Top => "\u{E70D}",
+                        Side::Left => "\u{E76C}",
+                        Side::Right => "\u{E76B}",
+                    });
                     for (k, n) in tray.iter().enumerate() {
-                        let r = Rect::new(button.r + k as i32 * tray_step, r.t, tray_step, r.h());
+                        let r = part(side, r, h * 3 / 4 + k as i32 * tray_step, tray_step);
                         cell(c, r, Hit::Tray(*n), false);
                         if let Some(p) = icons.get(&v.tray.icons[*n].source(), tray_size, t) {
-                            c.image(r.l + (tray_step - tray_size) / 2, (h - tray_size) / 2, p, 1.0);
+                            c.image(r.l + (r.w() - tray_size) / 2, r.t + (r.h() - tray_size) / 2, p, 1.0);
                         }
                         hits.push((r, Hit::Tray(*n)));
                     }
                 }
                 Piece::Apps | Piece::Group(_) => {
-                    let shown = (r.w() / step) as usize;
+                    let shown = (long / step) as usize;
                     for (n, k) in v.group(p.apps().unwrap_or(0)).into_iter().enumerate().take(shown) {
                         let slot = &v.slots[k];
-                        let r = Rect::new(r.l + n as i32 * step, r.t, step, r.h());
+                        let r = part(side, r, n as i32 * step, step);
                         let on = slot.windows.contains(&v.active);
                         cell(c, r, Hit::App(k), on);
-                        let at = (r.l + (step - size) / 2, (h - size) / 2);
+                        let at = (r.l + (r.w() - size) / 2, r.t + (r.h() - size) / 2);
                         let source = if icons.get(&slot.icon, size, t).is_some() { Some(slot.icon.clone()) } else { slot.windows.first().map(|w| Source::Window(*w)) };
                         match source.and_then(|s| icons.get(&s, size, t)) {
                             Some(p) => c.image(at.0, at.1, p, if slot.windows.is_empty() { 0.88 } else { 1.0 }),
                             None => c.text(r, Align::Center, GLYPHS, size as f32, t.accent, "\u{ECAA}"),
                         }
                         if !slot.windows.is_empty() {
-                            // One short mark per window, a long one for the app in use.
+                            // One short mark per window, a long one for the app in use,
+                            // on the side of the screen's edge.
                             let n = if on { 1 } else { slot.windows.len().min(3) as i32 };
-                            let (mw, mh) = (if on { size } else { px(4.0) }, px(2.0).max(1));
+                            let mw = if on { size } else { px(4.0) };
                             let total = n * mw + (n - 1) * px(3.0);
-                            let y = if v.cfg.bar_top { r.b - px(4.0) } else { r.t + px(2.0) };
                             for k in 0..n {
-                                c.fill(Rect::new(r.l + (step - total) / 2 + k * (mw + px(3.0)), y, mw, mh), 0.0, if on { t.accent } else { t.fg }, if on || k < slot.windows.len() as i32 - slot.away.len() as i32 { 1.0 } else { 0.4 });
+                                let one = part(side, r, (step - total) / 2 + k * (mw + px(3.0)), mw);
+                                c.fill(outer(side, one, px(2.0), px(2.0).max(1)), 0.0, if on { t.accent } else { t.fg }, if on || k < slot.windows.len() as i32 - slot.away.len() as i32 { 1.0 } else { 0.4 });
                             }
                         }
                         hits.push((r, Hit::App(k)));
@@ -442,20 +538,21 @@ impl Bar {
             if let Some(r) = hits.iter().rev().find(|h| h.1 == k.hit).map(|h| h.0) {
                 // What is being moved fades, and a box follows the mouse.
                 c.fill(r, 0.0, t.bg, 0.5);
-                let w = r.w().min(px(160.0));
-                let ghost = Rect::new(k.x - w / 2, r.t, w, r.h()).shrink(px(2.0));
+                let long = if upright { r.h() } else { r.w() }.min(px(160.0));
+                let ghost = lay(k.at - long / 2, k.at - long / 2 + long).shrink(px(2.0));
                 c.fill(ghost, round.min(8.0 * s), t.accent, 0.3);
                 c.stroke(ghost, round.min(8.0 * s), s.max(1.0), t.accent);
             }
             if let Some(x) = k.mark {
-                c.fill(Rect::new(x - px(1.5), px(2.0), px(3.0), h - px(4.0)), 0.0, t.cursor, 1.0);
+                let (a, b, thin, tall) = (x - px(1.5), px(2.0), px(3.0), h - px(4.0));
+                c.fill(if upright { Rect::new(b, a, tall, thin) } else { Rect::new(a, b, thin, tall) }, 0.0, t.cursor, 1.0);
             }
         }
         self.hits = hits;
         self.spans = spans;
         if !strip {
             // Only the sections exist: blur and clicks pass between them.
-            let shape: Vec<Rect> = sections.iter().map(|(a, b)| Rect { l: *a, r: *b, ..area }).collect();
+            let shape: Vec<Rect> = sections.iter().map(|(a, b)| lay(*a, *b)).collect();
             // The glass has smooth corners of its own.
             let round = if lens { 0 } else { round as i32 };
             if lens && self.carry.is_some() {
@@ -483,14 +580,28 @@ impl Bar {
     /// Where a hit is on the screen, for menus that open next to it.
     pub fn spot(&self, hit: Hit) -> Rect {
         let r = self.hits.iter().rev().find(|h| h.1 == hit).map_or(Rect::default(), |h| h.0);
-        Rect::new(self.rect.l + r.l, self.rect.t, r.w(), self.rect.h())
+        let b = self.rect;
+        if self.side.upright() { Rect::new(b.l, b.t + r.t, b.w(), r.h()) } else { Rect::new(b.l + r.l, b.t, r.w(), b.h()) }
     }
 
-    /// The place in a row of icons closest to `x`: (position, marker).
-    pub fn between(&self, of: impl Fn(Hit) -> Option<usize>, x: i32) -> Option<(usize, i32)> {
-        let row: Vec<Rect> = self.hits.iter().filter(|h| of(h.1).is_some()).map(|h| h.0).collect();
-        let n = row.iter().take_while(|r| (r.l + r.r) / 2 < x).count();
-        Some((n, if n == 0 { row.first()?.l } else { row[n - 1].r }))
+    /// The place in a row of icons closest to `at`: (position, marker).
+    pub fn between(&self, of: impl Fn(Hit) -> Option<usize>, at: i32) -> Option<(usize, i32)> {
+        let row: Vec<Span> = self.hits.iter().filter(|h| of(h.1).is_some()).map(|h| (self.along(h.0.l, h.0.t), self.along(h.0.r, h.0.b))).collect();
+        let n = row.iter().take_while(|r| (r.0 + r.1) / 2 < at).count();
+        Some((n, if n == 0 { row.first()?.0 } else { row[n - 1].1 }))
+    }
+}
+
+/// Where a window of this size goes next to a part of the bar: on the inner
+/// side, lined up with its middle as far as the screen allows.
+pub fn beside(at: Rect, side: Side, screen: Rect, w: i32, h: i32, gap: i32) -> Rect {
+    let x = (at.l + at.w() / 2 - w / 2).clamp(screen.l + gap, (screen.r - w - gap).max(screen.l + gap));
+    let y = (at.t + at.h() / 2 - h / 2).clamp(screen.t + gap, (screen.b - h - gap).max(screen.t + gap));
+    match side {
+        Side::Bottom => Rect::new(x, at.t - gap - h, w, h),
+        Side::Top => Rect::new(x, at.b + gap, w, h),
+        Side::Left => Rect::new(at.r + gap, y, w, h),
+        Side::Right => Rect::new(at.l - gap - w, y, w, h),
     }
 }
 
@@ -505,14 +616,13 @@ impl Tip {
     pub fn new(hwnd: H) -> Self {
         Self { hwnd, canvas: Canvas::new(1, 1), text: String::new() }
     }
-    pub fn show(&mut self, text: &str, alert: bool, at: Rect, m: &Monitor, below: bool, t: &Theme) {
+    pub fn show(&mut self, text: &str, alert: bool, at: Rect, m: &Monitor, side: Side, t: &Theme) {
         let s = m.scale;
         let (font, pad) = (t.font_size * s, (10.0 * s) as i32);
         let w = (self.canvas.measure(&t.font, font, text) + pad * 2).min(m.area.w() * 2 / 3);
         let h = (font * 2.2) as i32;
         let gap = (t.gap * s) as i32;
-        let x = (at.l + at.w() / 2 - w / 2).clamp(m.area.l + gap, (m.area.r - w - gap).max(m.area.l + gap));
-        let r = Rect::new(x, if below { at.b + gap } else { at.t - gap - h }, w, h);
+        let r = beside(at, side, m.area, w, h, gap);
         let round = (t.radius * s).min(h as f32 / 2.0) as i32;
         self.canvas = Canvas::new(w, h);
         self.canvas.clear();
@@ -536,5 +646,39 @@ impl Tip {
     }
     pub fn behind(&mut self, b: &Behind) {
         self.canvas.behind(b);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_bar_goes_to_each_edge() {
+        let m = Monitor { handle: 0, area: Rect::new(100, 0, 1920, 1080), scale: 1.0 };
+        let t = Theme::default();
+        let mark = Rect::new(0, 0, 40, 40);
+        for (side, bar, line, near) in [
+            (Side::Bottom, Rect::new(100, 1040, 1920, 40), Rect::new(100, 1078, 1920, 2), Rect::new(10, 36, 20, 2)),
+            (Side::Top, Rect::new(100, 0, 1920, 40), Rect::new(100, 0, 1920, 2), Rect::new(10, 2, 20, 2)),
+            (Side::Left, Rect::new(100, 0, 40, 1080), Rect::new(100, 0, 2, 1080), Rect::new(2, 10, 2, 20)),
+            (Side::Right, Rect::new(1980, 0, 40, 1080), Rect::new(2018, 0, 2, 1080), Rect::new(36, 10, 2, 20)),
+        ] {
+            let cfg = Config { side, bar_height: 40, ..Default::default() };
+            assert_eq!((place(&m, &cfg, &t), edge(&m, &cfg)), (bar, line));
+            // The marks of open windows are next to the edge of the screen.
+            assert_eq!(outer(side, part(side, mark, 10, 20), 2, 2), near);
+            // Menus and labels stay on the screen and never cover the bar.
+            for at in [part(side, bar, 0, 30), part(side, bar, 1000, 30)] {
+                let r = beside(at, side, m.area, 400, 500, 8);
+                assert!(r.l >= 100 && r.t >= 0 && r.r <= 2020 && r.b <= 1080, "{side:?} {r:?}");
+                assert!(r.r <= bar.l || r.l >= bar.r || r.b <= bar.t || r.t >= bar.b, "{side:?} {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_upright_clock_is_short_enough() {
+        assert_eq!(stacked("Wed 30 September 2026  10:42 PM"), ["Wed", "30", "Sep", "2026", "10:42", "PM"]);
     }
 }

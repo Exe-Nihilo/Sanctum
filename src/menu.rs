@@ -5,7 +5,8 @@ use crate::{
     win::*,
 };
 use crate::{
-    config::{Bind, Role},
+    bar::beside,
+    config::{Bind, Role, Side},
     layout::Piece,
 };
 use kit::media::Cover;
@@ -162,6 +163,8 @@ pub enum Field {
     OpenDelay,
     Backdrop,
     Justify,
+    /// The edge of the screen the bar is at.
+    Position,
     /// What the Windows key does alone.
     Alone,
     /// Which side of the bar the section of a piece is on.
@@ -177,7 +180,6 @@ pub enum Toggle {
     Mute,
     MuteMic,
     Show(Piece),
-    BarTop,
     Floating,
     AllMonitors,
     Clock24,
@@ -411,7 +413,7 @@ pub struct Menu {
     mouse: (i32, i32),
     scroll: usize,
     /// Opened from a bar icon: hangs next to it instead of in the middle.
-    anchor: Option<(Rect, bool)>,
+    anchor: Option<(Rect, Side)>,
     /// The row whose slider is being dragged.
     pub sliding: Option<usize>,
     /// Where on the scroll bar's handle the mouse holds it.
@@ -470,7 +472,7 @@ const ROWS: usize = 10;
 const MAIN_ROWS: usize = 11;
 
 impl Menu {
-    pub fn new(hwnd: H, monitor: Monitor, page: Page, anchor: Option<(Rect, bool)>) -> Self {
+    pub fn new(hwnd: H, monitor: Monitor, page: Page, anchor: Option<(Rect, Side)>) -> Self {
         Self { hwnd, monitor, rect: Rect::default(), canvas: Canvas::new(1, 1), page, back: vec![], ahead: vec![], hot_back: false, pressed: false, text: String::new(), items: vec![], foot: vec![], sel: 0, mouse: (cursor().x, cursor().y), scroll: 0, anchor, sliding: None, scrolling: None, on_bar: false, keep: false, place: None, moving: None, sizes: [None; 2], sizing: None, on_grip: false, on_tabs: false, hot_play: None, hot_tab: None, hsv: [0.0; 3], dot: 0 }
     }
 
@@ -682,7 +684,8 @@ impl Menu {
         };
         let a = self.monitor.area;
         let gap = (t.gap * s) as i32;
-        let w = ((w * s) as i32).min(a.w() - if kind.is_some() { gap * 2 } else { 0 });
+        let beside = self.anchor.filter(|a| a.1.upright()).map_or(0, |a| a.0.w());
+        let w = ((w * s) as i32).min(a.w() - beside - if kind.is_some() { gap * 2 } else { 0 });
         // A menu in the middle keeps its height, so it doesn't jump while
         // typing. So does one with a size of its own.
         let n = self.items.len();
@@ -696,9 +699,9 @@ impl Menu {
             _ => ROWS,
         };
         let room = match self.anchor {
-            Some((s, true)) => a.b - s.b,
-            Some((s, false)) => s.t - a.t,
-            None => a.h(),
+            Some((s, Side::Top)) => a.b - s.b,
+            Some((s, Side::Bottom)) => s.t - a.t,
+            _ => a.h(),
         } - gap * 2;
         let rest = head + if self.foot.is_empty() { 0 } else { row } + pad * 2;
         let rows = rows.min(((room - rest) / row).max(1) as usize);
@@ -710,11 +713,7 @@ impl Menu {
     fn spot(&self, w: i32, h: i32, t: &Theme) -> Rect {
         let a = self.monitor.area;
         match self.anchor {
-            Some((s, below)) => {
-                let gap = (t.gap * self.monitor.scale) as i32;
-                let x = (s.l + s.w() / 2 - w / 2).clamp(a.l + gap, (a.r - w - gap).max(a.l + gap));
-                Rect::new(x, if below { s.b + gap } else { s.t - h - gap }, w, h)
-            }
+            Some((s, side)) => beside(s, side, a, w, h, (t.gap * self.monitor.scale) as i32),
             None if self.place.is_some() => self.place.map(|(x, y)| Rect::new(x, y, w, h)).unwrap_or_default(),
             None => Rect::new(a.l + (a.w() - w) / 2, a.t + (a.h() - h) / 3, w, h),
         }
@@ -729,8 +728,10 @@ impl Menu {
         let (thin, corner) = ((4.0 * s) as i32, (16.0 * s) as i32);
         let (w, h) = (self.rect.w(), self.rect.h());
         let free = match self.anchor {
-            Some((_, true)) => LEFT | RIGHT | BOTTOM,
-            Some((_, false)) => LEFT | RIGHT | TOP,
+            Some((_, Side::Top)) => LEFT | RIGHT | BOTTOM,
+            Some((_, Side::Bottom)) => LEFT | RIGHT | TOP,
+            Some((_, Side::Left)) => RIGHT | TOP | BOTTOM,
+            Some((_, Side::Right)) => LEFT | TOP | BOTTOM,
             None => LEFT | RIGHT | TOP | BOTTOM,
         };
         let near = |d: i32| [d < thin, d < corner];
@@ -743,7 +744,8 @@ impl Menu {
             }
         }
         // The corner with the grip is as large as it looks.
-        if x + y > w + h - corner && x < w && y < h && free & BOTTOM != 0 { RIGHT | BOTTOM } else { e }
+        let grip = RIGHT | BOTTOM;
+        if x + y > w + h - corner && x < w && y < h && free & grip == grip { grip } else { e }
     }
 
     /// Follows the mouse with the edges it holds. The window stays in its
@@ -757,14 +759,24 @@ impl Menu {
             None => (a.l + a.w() / 2, a.l, a.r),
         };
         let w = match e {
+            _ if e & (LEFT | RIGHT) == 0 => g.w,
+            _ if let Some((b, Side::Left)) = self.anchor => m.x - b.r - gap,
+            _ if let Some((b, Side::Right)) = self.anchor => b.l - gap - m.x,
             _ if e & LEFT != 0 => if mid * 2 - m.x > r { r - m.x } else { (mid - m.x) * 2 },
-            _ if e & RIGHT != 0 => if mid * 2 - m.x < l { m.x - l } else { (m.x - mid) * 2 },
-            _ => g.w,
+            _ => if mid * 2 - m.x < l { m.x - l } else { (m.x - mid) * 2 },
         };
         let h = match (e & (TOP | BOTTOM), self.anchor) {
             (0, _) => g.h,
-            (_, Some((b, true))) => m.y - b.b - gap,
-            (_, Some((b, false))) => b.t - gap - m.y,
+            (_, Some((b, Side::Top))) => m.y - b.b - gap,
+            (_, Some((b, Side::Bottom))) => b.t - gap - m.y,
+            // Next to an upright bar the top and bottom move together.
+            (edge, Some((b, _))) => {
+                let (mid, t, b) = (b.t + b.h() / 2, a.t + gap, a.b - gap);
+                match edge {
+                    TOP => if mid * 2 - m.y > b { b - m.y } else { (mid - m.y) * 2 },
+                    _ => if mid * 2 - m.y < t { m.y - t } else { (m.y - mid) * 2 },
+                }
+            }
             (BOTTOM, None) => (m.y - a.t - a.h() / 3) * 3 / 2,
             (_, None) => a.h() - (m.y - a.t) * 3,
         };
@@ -1218,13 +1230,14 @@ impl Menu {
         }
         if let Some(kind) = kind {
             // Three small dots in the corner that can be dragged.
-            let below = !matches!(self.anchor, Some((_, false)));
+            let (left, up) = (matches!(self.anchor, Some((_, Side::Right))), matches!(self.anchor, Some((_, Side::Bottom))));
             let dot = ((if kind == 1 { 2.5 } else { 2.0 }) * s).max(2.0) as i32;
             let step = dot * 2;
             let inner = (t.radius * 0.3 * s) as i32 + dot * 2;
             for (x, y) in [(0, 0), (1, 0), (0, 1)] {
                 let y = h - inner - y * step;
-                let at = Rect::new(w - inner - x * step, if below { y } else { h - y - dot }, dot, dot);
+                let x = w - inner - x * step;
+                let at = Rect::new(if left { w - x - dot } else { x }, if up { h - y - dot } else { y }, dot, dot);
                 c.fill(at, dot as f32 / 2.0, if self.on_grip || self.sizing.is_some() { t.accent } else { t.quiet() }, 0.9);
             }
         }
@@ -1405,7 +1418,7 @@ fn player_button(r: Rect, which: Spot, s: f32) -> Rect {
 mod tests {
     use super::*;
 
-    fn menu(page: Page, anchor: Option<(Rect, bool)>) -> Menu {
+    fn menu(page: Page, anchor: Option<(Rect, Side)>) -> Menu {
         let area = Rect::new(0, 0, 1920, 1080);
         Menu::new(0, Monitor { handle: 0, area, scale: 1.0 }, page, anchor)
     }
@@ -1414,9 +1427,13 @@ mod tests {
     fn dragging_an_edge_keeps_it_under_the_mouse() {
         let t = Theme::default();
         let button = Rect::new(1500, 0, 40, 40);
-        for anchor in [None, Some((button, true))] {
+        for anchor in [None, Some((button, Side::Top)), Some((Rect::new(0, 500, 40, 40), Side::Left)), Some((Rect::new(1880, 20, 40, 40), Side::Right))] {
             let mut m = menu(Page::Settings, anchor);
             for (edge, x, y) in [(LEFT, 420, 0), (RIGHT, 1860, 0), (RIGHT | BOTTOM, 1840, 700)] {
+                // An edge that is next to the bar can't be dragged.
+                if matches!((anchor, edge & LEFT != 0), (Some((_, Side::Left)), true) | (Some((_, Side::Right)), false)) {
+                    continue;
+                }
                 m.sizing = Some(edge);
                 m.resize(Point { x, y }, &t);
                 let g = m.geo(&t);
@@ -1433,14 +1450,17 @@ mod tests {
                 }
             }
             // Never larger than the screen, never too small to use.
-            m.resize(Point { x: 9000, y: 9000 }, &t);
+            let docked = matches!(anchor, Some((_, Side::Right)));
+            let (free, wide, narrow) = if docked { (LEFT, -9000, 9000) } else { (RIGHT, 9000, 0) };
+            m.sizing = Some(free | BOTTOM);
+            m.resize(Point { x: wide, y: 9000 }, &t);
             let g = m.geo(&t);
             let r = m.spot(g.w, g.h, &t);
             assert!(r.l >= 0 && r.r <= 1920 && r.t >= 0 && r.b <= 1080, "{r:?}");
             m.sized(&t);
             assert_eq!(m.sizes[1].map(|s| s.1), Some(g.rows));
-            m.sizing = Some(RIGHT | BOTTOM);
-            m.resize(Point::default(), &t);
+            m.sizing = Some(free | BOTTOM);
+            m.resize(Point { x: narrow, y: 0 }, &t);
             assert!(m.sizes[1].is_some_and(|s| s.0 == 600 && s.1 == TABS.len()));
         }
     }
@@ -1495,7 +1515,7 @@ mod tests {
     #[test]
     fn the_player_has_three_buttons_and_a_long_slider() {
         let t = Theme::default();
-        let mut m = menu(Page::Music, Some((Rect::new(900, 0, 40, 40), true)));
+        let mut m = menu(Page::Music, Some((Rect::new(900, 0, 40, 40), Side::Top)));
         m.items = vec![Item::new("", "", "", Act::Mixer).with(More::Play(true, true, true)), Item::new("", "", "", Act::Change(Field::Seek)).with(More::Slider(Field::Seek, 0.0))];
         let g = m.geo(&t);
         let (a, b) = (g.line(0), g.line(1));
@@ -1524,7 +1544,7 @@ mod tests {
         m.next_tab(1);
         assert!(m.page == Page::Windows && m.go_back() && m.page == Page::Root);
         // The menu of one part of the bar stays small.
-        let small = menu(Page::Piece(0), Some((Rect::default(), true)));
+        let small = menu(Page::Piece(0), Some((Rect::default(), Side::Top)));
         assert!(!small.tabbed() && small.kind().is_none() && small.edges(0, 0) == 0);
     }
 }

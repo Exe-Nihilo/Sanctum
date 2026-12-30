@@ -20,7 +20,8 @@ pub struct Pin {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
-    pub bar_top: bool,
+    /// The edge of the screen the bar is at.
+    pub side: Side,
     pub bar_height: i32,
     pub icon_size: i32,
     pub floating: bool,
@@ -231,6 +232,34 @@ pub fn windows_key(keys: &str) -> Option<&'static str> {
     WINDOWS_KEYS.iter().flat_map(|l| l.iter()).find(|k| k.0 == keys).map(|k| k.1)
 }
 
+/// An edge of the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    Bottom,
+    Top,
+    Left,
+    Right,
+}
+
+impl Side {
+    /// Value, name in the settings file, name for people.
+    pub const ALL: [(Self, &str, &str); 4] = [(Self::Bottom, "bottom", "bottom"), (Self::Top, "top", "top"), (Self::Left, "left", "left"), (Self::Right, "right", "right")];
+
+    /// Whether a bar there runs from top to bottom.
+    pub fn upright(self) -> bool {
+        matches!(self, Self::Left | Self::Right)
+    }
+    /// An arrow towards it.
+    pub fn arrow(self) -> &'static str {
+        match self {
+            Self::Bottom => "\u{E74B}",
+            Self::Top => "\u{E74A}",
+            Self::Left => "\u{E72B}",
+            Self::Right => "\u{E72A}",
+        }
+    }
+}
+
 /// What is behind the sections of the bar.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Backdrop {
@@ -259,7 +288,7 @@ pub fn label<T: Copy + PartialEq>(now: T, all: &[(T, &str, &'static str)]) -> &'
 
 impl Default for Config {
     fn default() -> Self {
-        Self { bar_top: true, bar_height: 36, icon_size: 20, floating: false, auto_hide: false, open_delay: 250, back: Backdrop::Auto, justify: Justify::Spaces, long_date: false, cut_white: true, section_gap: 8, end_padding: 12, layout: layout::PRESETS[0].1.to_vec(), app_order: vec![], app_groups: vec![], tray_on_bar: vec![], all_monitors: true, clock_24h: false, replace_taskbar: true, theme_windows: true, theme_titles: true, ambience: std::array::from_fn(|n| (ambience::SOUNDS[n].3, ["rain", "thunder", "fire"].contains(&ambience::SOUNDS[n].0))), ambience_volume: 60, ambience_on: false, theme_explorer: false, see_through: vec![], rest: 100, never_fade: vec![], symbols: vec![], keys: vec![(Bind::Menu, "Win+Enter".into()), (Bind::App(Role::Files), "Win+E".into()), (Bind::Desk(0), "Win+1".into()), (Bind::Desk(1), "Win+2".into()), (Bind::Desk(2), "Win+3".into()), (Bind::Desk(3), "Win+4".into()), (Bind::TakeTo(0), "Win+Shift+1".into()), (Bind::TakeTo(1), "Win+Shift+2".into()), (Bind::TakeTo(2), "Win+Shift+3".into()), (Bind::TakeTo(3), "Win+Shift+4".into())], windows_keys: vec![], win_alone: Alone::Start, default_apps: vec![], menu_sizes: [None; 2], pins: None, used: vec![] }
+        Self { side: Side::Bottom, bar_height: 36, icon_size: 20, floating: false, auto_hide: false, open_delay: 250, back: Backdrop::Auto, justify: Justify::Spaces, long_date: false, cut_white: true, section_gap: 8, end_padding: 12, layout: layout::PRESETS[0].1.to_vec(), app_order: vec![], app_groups: vec![], tray_on_bar: vec![], all_monitors: true, clock_24h: false, replace_taskbar: true, theme_windows: true, theme_titles: true, ambience: std::array::from_fn(|n| (ambience::SOUNDS[n].3, ["rain", "thunder", "fire"].contains(&ambience::SOUNDS[n].0))), ambience_volume: 60, ambience_on: false, theme_explorer: false, see_through: vec![], rest: 100, never_fade: vec![], symbols: vec![], keys: vec![(Bind::Menu, "Win+Enter".into()), (Bind::App(Role::Files), "Win+E".into()), (Bind::Desk(0), "Win+1".into()), (Bind::Desk(1), "Win+2".into()), (Bind::Desk(2), "Win+3".into()), (Bind::Desk(3), "Win+4".into()), (Bind::TakeTo(0), "Win+Shift+1".into()), (Bind::TakeTo(1), "Win+Shift+2".into()), (Bind::TakeTo(2), "Win+Shift+3".into()), (Bind::TakeTo(3), "Win+Shift+4".into())], windows_keys: vec![], win_alone: Alone::Start, default_apps: vec![], menu_sizes: [None; 2], pins: None, used: vec![] }
     }
 }
 
@@ -381,7 +410,7 @@ impl Config {
             all.iter().find(|a| Some(a.1) == j.get("bar").get(k).str()).unwrap_or(&all[0]).0
         }
         Self {
-            bar_top: j.get("bar").get("position").str() != Some("bottom"),
+            side: choice(j, "position", &Side::ALL),
             bar_height: n("bar", "height", d.bar_height, 24.0, 80.0),
             icon_size: n("bar", "icon_size", d.icon_size, 12.0, 64.0),
             floating: b("bar", "floating", d.floating),
@@ -448,7 +477,7 @@ impl Config {
                 j.set(&["menu", k], Json::Arr(vec![(w as f64).into(), (rows as f64).into()]));
             }
         }
-        j.set(&["bar", "position"], if self.bar_top { "top" } else { "bottom" }.into());
+        j.set(&["bar", "position"], name(self.side, &Side::ALL).into());
         j.set(&["bar", "height"], (self.bar_height as f64).into());
         j.set(&["bar", "icon_size"], (self.icon_size as f64).into());
         j.set(&["bar", "floating"], self.floating.into());
@@ -508,7 +537,7 @@ mod tests {
 
     #[test]
     fn settings_round_trip() {
-        let c = Config { pins: Some(vec![Pin { name: "A \"b\"".into(), open: "C:\\x.lnk".into(), key: "c:\\x.exe".into() }]), used: vec![("x".into(), 3)], end_padding: 34, rest: 85, never_fade: vec!["c:\\v.exe".into()], symbols: vec![("c:\\v.exe".into(), "Star".into())], bar_top: false, auto_hide: true, open_delay: 400, back: Backdrop::Bar, justify: Justify::Spread, layout: vec![Piece::Power, Piece::Edge, Piece::Space, Piece::Gap], app_order: vec!["b".into()], app_groups: vec![("c:\\x.exe".into(), 2)], windows_keys: vec![("Win+D".into(), "".into()), ("Win+M".into(), "Win+Q".into())], win_alone: Alone::Menu, theme_titles: false, ambience: [(33, true); ambience::COUNT], ambience_volume: 5, ambience_on: true, see_through: vec![("c:\\x.exe".into(), 80)], default_apps: vec![(Role::Music, App { name: "M".into(), open: "m".into() })], menu_sizes: [None, Some((900, 12))], ..Default::default() };
+        let c = Config { pins: Some(vec![Pin { name: "A \"b\"".into(), open: "C:\\x.lnk".into(), key: "c:\\x.exe".into() }]), used: vec![("x".into(), 3)], end_padding: 34, rest: 85, never_fade: vec!["c:\\v.exe".into()], symbols: vec![("c:\\v.exe".into(), "Star".into())], side: Side::Left, auto_hide: true, open_delay: 400, back: Backdrop::Bar, justify: Justify::Spread, layout: vec![Piece::Power, Piece::Edge, Piece::Space, Piece::Gap], app_order: vec!["b".into()], app_groups: vec![("c:\\x.exe".into(), 2)], windows_keys: vec![("Win+D".into(), "".into()), ("Win+M".into(), "Win+Q".into())], win_alone: Alone::Menu, theme_titles: false, ambience: [(33, true); ambience::COUNT], ambience_volume: 5, ambience_on: true, see_through: vec![("c:\\x.exe".into(), 80)], default_apps: vec![(Role::Music, App { name: "M".into(), open: "m".into() })], menu_sizes: [None, Some((900, 12))], ..Default::default() };
         assert_eq!(Config::from_json(&Json::parse(&c.to_json().pretty()).unwrap()), c);
         assert_eq!(Config::from_json(&Json::Null), Config::default());
     }

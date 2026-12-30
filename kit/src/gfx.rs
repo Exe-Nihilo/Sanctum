@@ -34,6 +34,9 @@ unsafe extern "system" {
     fn GdipSetInterpolationMode(g: P, m: i32) -> i32;
     fn GdipDrawImageRectRectI(g: P, i: P, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32, unit: i32, a: P, cb: P, d: P) -> i32;
     fn GdipFlush(g: P, i: i32) -> i32;
+    fn GdipTranslateWorldTransform(g: P, x: f32, y: f32, order: i32) -> i32;
+    fn GdipRotateWorldTransform(g: P, angle: f32, order: i32) -> i32;
+    fn GdipResetWorldTransform(g: P) -> i32;
     fn GdipCreatePath(m: i32, out: *mut P) -> i32;
     fn GdipDeletePath(p: P) -> i32;
     fn GdipAddPathArc(p: P, x: f32, y: f32, w: f32, h: f32, start: f32, sweep: f32) -> i32;
@@ -272,6 +275,17 @@ impl Canvas {
             GdipCreateSolidFill(argb(c, 1.0), &mut b);
             GdipDrawString(self.g, s.as_ptr(), s.len() as i32, font(name, size), &area, FORMATS.with(|f| f[align as usize]), b);
             GdipDeleteBrush(b);
+        }
+    }
+
+    /// Text that runs from top to bottom, turned a quarter to the right.
+    pub fn text_down(&self, r: Rect, align: Align, name: &str, size: f32, c: Rgb, s: &str) {
+        // SAFETY: our own graphics object, put back afterwards.
+        unsafe {
+            GdipTranslateWorldTransform(self.g, r.r as f32, r.t as f32, 0);
+            GdipRotateWorldTransform(self.g, 90.0, 0);
+            self.text(Rect::new(0, 0, r.h(), r.w()), align, name, size, c, s);
+            GdipResetWorldTransform(self.g);
         }
     }
 

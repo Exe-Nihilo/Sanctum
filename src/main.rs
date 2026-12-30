@@ -18,7 +18,7 @@ mod tray;
 mod update;
 
 use bar::{Bar, Carry, Hit, Status, Tip, View};
-use config::{Alone, App, Backdrop, Bind, Config, Pin, Role};
+use config::{Alone, App, Backdrop, Bind, Config, Pin, Role, Side};
 use kit::{
     ambience, desks, fileops, keys, lens, media, net, sound, symbols,
     gfx::{self, Icons, Source},
@@ -682,11 +682,11 @@ impl Shell {
             if i == self.bars.len() {
                 // On top, no taskbar button, never takes the keyboard.
                 let w = create("SanctumBar", "Sanctum bar", 0x0800_0088, r);
-                self.bars.push(Bar::new(w, m, r));
+                self.bars.push(Bar::new(w, m, r, self.cfg.side));
             }
             let mut b = self.bars.remove(i);
             b.monitor = m;
-            b.resize(r);
+            b.resize(r, self.cfg.side);
             let radius = if self.cfg.floating { (self.live.theme.radius * m.scale) as i32 } else { 0 };
             glass(b.hwnd, self.live.theme.blur, radius, r);
             // A game that just changed the screen would be thrown out of full
@@ -751,7 +751,7 @@ impl Shell {
             }
             let (r, e) = (self.bars[i].rect, bar::edge(&self.bars[i].monitor, &self.cfg));
             // The room between a floating bar and the edge counts as well.
-            let zone = Rect { l: e.l, r: e.r, t: r.t.min(e.t), b: r.b.max(e.b) };
+            let zone = Rect { l: r.l.min(e.l), r: r.r.max(e.r), t: r.t.min(e.t), b: r.b.max(e.b) };
             if self.menu.is_some() || self.held.is_some() || (!self.bars[i].folded && zone.has(p.x, p.y)) {
                 self.near = Instant::now();
             } else if self.near.elapsed() > Duration::from_millis(600) {
@@ -763,9 +763,14 @@ impl Shell {
     /// Keeps maximised windows from covering the bar.
     fn reserve(&self, b: &Bar, on: bool) {
         let m = b.monitor;
-        let depth = if self.cfg.bar_top { b.rect.b - m.area.t } else { m.area.b - b.rect.t };
-        let rc = if self.cfg.bar_top { Rect { b: m.area.t + depth, ..m.area } } else { Rect { t: m.area.b - depth, ..m.area } };
-        let mut d = AppBarData { size: size_of::<AppBarData>() as u32, hwnd: b.hwnd, callback: 0x8002, edge: if self.cfg.bar_top { 1 } else { 3 }, rc, lp: 0 };
+        // From the edge of the screen to the inner side of the bar.
+        let (edge, rc) = match b.side {
+            Side::Left => (0, Rect { r: b.rect.r, ..m.area }),
+            Side::Top => (1, Rect { b: b.rect.b, ..m.area }),
+            Side::Right => (2, Rect { l: b.rect.l, ..m.area }),
+            Side::Bottom => (3, Rect { t: b.rect.t, ..m.area }),
+        };
+        let mut d = AppBarData { size: size_of::<AppBarData>() as u32, hwnd: b.hwnd, callback: 0x8002, edge, rc, lp: 0 };
         if !on && !b.reserved {
             return;
         }
@@ -1362,13 +1367,13 @@ impl Shell {
         }
         if text != tip.text {
             let b = &self.bars[at.map_or(0, |a| a.0)];
-            tip.show(&text, alert, at.map_or(b.rect, |a| b.spot(a.1)), &b.monitor, self.cfg.bar_top, &self.live.theme);
+            tip.show(&text, alert, at.map_or(b.rect, |a| b.spot(a.1)), &b.monitor, b.side, &self.live.theme);
         }
     }
 
     // ---- menu ----
 
-    fn open_menu(&mut self, page: Page, anchor: Option<(Rect, bool)>) {
+    fn open_menu(&mut self, page: Page, anchor: Option<(Rect, Side)>) {
         let page_is_power = page == Page::Power;
         self.close_menu();
         if let Some(t) = &mut self.tip {
@@ -1653,9 +1658,9 @@ impl Shell {
                     b("\u{E718}", "Pinned", !c.auto_hide, Toggle::AutoHide),
                     f("\u{E916}", "Opens after, when hidden", Field::OpenDelay),
                     b("\u{E8A7}", "Floating bar", c.floating, Toggle::Floating),
-                    b("\u{E74B}", "At the bottom of the screen", !c.bar_top, Toggle::BarTop),
+                    f(c.side.arrow(), "Side of the screen", Field::Position),
                     b("\u{E7F4}", "Bar on every monitor", c.all_monitors, Toggle::AllMonitors),
-                    f("\u{E784}", "Bar height", Field::BarHeight),
+                    f("\u{E784}", if c.side.upright() { "Bar width" } else { "Bar height" }, Field::BarHeight),
                     f("\u{E8B9}", "Icon size", Field::IconSize),
                     Item::head("Sections"),
                     f("\u{E8E3}", "Line up sections", Field::Justify),
@@ -1697,7 +1702,7 @@ impl Shell {
                 }
                 if n > 0 && p != Piece::Edge {
                     if l[n - 1] == Piece::Edge {
-                        v.push(i("\u{E7E6}", "Join with what is on the left", "", Act::Remove(n - 1)));
+                        v.push(i("\u{E7E6}", if self.cfg.side.upright() { "Join with what is above" } else { "Join with what is on the left" }, "", Act::Remove(n - 1)));
                     } else {
                         v.push(i("\u{E784}", "Start a new section here", "", Act::Insert(n, Piece::Edge)));
                     }
@@ -2051,7 +2056,7 @@ impl Shell {
             Field::Seek => (0.0, 1.0, 0.0005),
             // Lower, and a window could get lost.
             Field::AppOpacity | Field::Rest => (30.0, 100.0, 5.0),
-            Field::Blur | Field::IconStyle | Field::Month | Field::Move(_) | Field::Side(_) | Field::Backdrop | Field::Justify | Field::Alone => return None,
+            Field::Blur | Field::IconStyle | Field::Month | Field::Move(_) | Field::Side(_) | Field::Backdrop | Field::Justify | Field::Position | Field::Alone => return None,
         })
     }
 
@@ -2132,11 +2137,12 @@ impl Shell {
             .into(),
             Field::Move(_) => "move".into(),
             Field::Side(n) => match self.cfg.justify {
-                Justify::Spaces => ["left", "middle", "right"][layout::side(&self.cfg.layout, n)].into(),
-                j => config::label(j, &Justify::ALL).into(),
+                Justify::Spaces => self.end(["left", "middle", "right"][layout::side(&self.cfg.layout, n)]).into(),
+                j => self.end(config::label(j, &Justify::ALL)).into(),
             },
             Field::Backdrop => config::label(self.cfg.back, &Backdrop::ALL).into(),
-            Field::Justify => config::label(self.cfg.justify, &Justify::ALL).into(),
+            Field::Justify => self.end(config::label(self.cfg.justify, &Justify::ALL)).into(),
+            Field::Position => config::label(self.cfg.side, &Side::ALL).into(),
             Field::Alone => config::label(self.cfg.win_alone, &Alone::ALL).into(),
             _ => format!("{v}"),
         };
@@ -2272,8 +2278,9 @@ impl Shell {
                 }
                 self.refresh_menu();
             }
-            Field::Backdrop | Field::Justify => {
+            Field::Backdrop | Field::Justify | Field::Position => {
                 match f {
+                    Field::Position => self.cfg.side = config::next(self.cfg.side, &Side::ALL, by),
                     Field::Backdrop => self.cfg.back = config::next(self.cfg.back, &Backdrop::ALL, by),
                     _ => self.cfg.justify = config::next(self.cfg.justify, &Justify::ALL, by),
                 }
@@ -2332,6 +2339,15 @@ impl Shell {
                     self.set_value(f, self.value(f) + step * by as f32);
                 }
             }
+        }
+    }
+
+    /// The word for an end of the bar: an upright one has a top and a bottom.
+    fn end(&self, word: &'static str) -> &'static str {
+        match word {
+            "left" if self.cfg.side.upright() => "top",
+            "right" if self.cfg.side.upright() => "bottom",
+            w => w,
         }
     }
 
@@ -2452,7 +2468,6 @@ impl Shell {
                 self.set_layout(l);
                 return self.refresh_menu();
             }
-            Toggle::BarTop => c.bar_top = !c.bar_top,
             Toggle::Floating => c.floating = !c.floating,
             Toggle::AllMonitors => c.all_monitors = !c.all_monitors,
             Toggle::CutWhite => c.cut_white = !c.cut_white,
@@ -2932,7 +2947,7 @@ impl Shell {
     }
 
     fn bar_click(&mut self, i: usize, hit: Hit, b: Button) {
-        let anchor = Some((self.bars[i].spot(hit), self.cfg.bar_top));
+        let anchor = Some((self.bars[i].spot(hit), self.cfg.side));
         // The same click that closed the menu must not open it again.
         let fresh = self.menu_closed.elapsed() > Duration::from_millis(250);
         match (hit, b) {
@@ -2982,16 +2997,18 @@ impl Shell {
         self.draw();
     }
 
-    /// Where the thing being dragged would land, and where to mark that.
+    /// Where the thing being dragged would land, and where to mark that. Like
+    /// everything about dragging, `x` goes along the bar, also when it's upright.
     fn landing(&self, h: &Held, x: i32) -> Option<(Place, i32)> {
         let b = &self.bars[h.bar];
+        let here = b.point(x);
         let l = &self.cfg.layout;
         let anywhere = || layout::target(l, &b.spans, x).map(|(to, land, mark)| (Place::Piece(to, land), mark));
         match h.hit {
-            Hit::App(i) if self.slots.get(i).is_some_and(|s| !s.windows.is_empty()) && let Some(Hit::Desk(n)) = b.at(x, b.rect.h() / 2) => {
+            Hit::App(i) if self.slots.get(i).is_some_and(|s| !s.windows.is_empty()) && let Some(Hit::Desk(n)) = b.at(here.0, here.1) => {
                 // Its windows go to that workspace.
                 let r = b.spot(Hit::Desk(n));
-                Some((Place::Desk(n), (r.l + r.r) / 2 - b.rect.l))
+                Some((Place::Desk(n), b.along((r.l + r.r) / 2 - b.rect.l, (r.t + r.b) / 2 - b.rect.t)))
             }
             Hit::App(_) => {
                 // On a section of apps it joins them there, on another part it
@@ -3024,7 +3041,7 @@ impl Shell {
             }
             // A line would cover the number of a workspace.
             let mark = self.landing(&h, x).filter(|l| !matches!(l.0, Place::Desk(_))).map(|l| l.1);
-            self.bars[h.bar].carry = Some(Carry { hit: h.hit, x, mark });
+            self.bars[h.bar].carry = Some(Carry { hit: h.hit, at: x, mark });
             if let Some(t) = &mut self.tip {
                 t.hide();
             }
@@ -3238,7 +3255,7 @@ impl Shell {
             Ev::Down(w, x, y) => {
                 if let Some(bar) = bar(self, w) {
                     if let Some(hit) = self.bars[bar].at(x, y) {
-                        self.held = Some(Held { bar, hit, from: x, moved: false });
+                        self.held = Some(Held { bar, hit, from: self.bars[bar].along(x, y), moved: false });
                         // SAFETY: our own window; given back on release.
                         unsafe { SetCapture(w) };
                     }
@@ -3272,7 +3289,7 @@ impl Shell {
                     self.slide(x);
                 }
             }
-            Ev::Move(w, x, _) if self.held.is_some() && bar(self, w).is_some() => self.drag(x),
+            Ev::Move(w, x, y) if self.held.is_some() && let Some(i) = bar(self, w) => self.drag(self.bars[i].along(x, y)),
             Ev::Move(w, ..) if is_menu(self, w) && self.menu.as_ref().is_some_and(|m| m.sizing.is_some()) => {
                 let p = self.pretend.unwrap_or_else(cursor);
                 if self.menu.as_mut().is_some_and(|m| m.resize(p, &self.live.theme)) {
@@ -3349,14 +3366,15 @@ impl Shell {
                         unsafe { ReleaseCapture() };
                         return self.draw();
                     }
-                    if b == Button::Left && self.drop_at(x) {
+                    if b == Button::Left && self.drop_at(self.bars[i].along(x, y)) {
                         return;
                     }
                     match self.bars[i].at(x, y) {
                         Some(hit) => self.bar_click(i, hit, b),
                         None if b == Button::Right => {
-                            let r = self.bars[i].rect;
-                            self.open_menu(Page::Bar, Some((Rect::new(cursor().x, r.t, 1, r.h()), self.cfg.bar_top)));
+                            let (r, p) = (self.bars[i].rect, cursor());
+                            let at = if self.cfg.side.upright() { Rect { t: p.y, b: p.y + 1, ..r } } else { Rect { l: p.x, r: p.x + 1, ..r } };
+                            self.open_menu(Page::Bar, Some((at, self.cfg.side)));
                         }
                         None => {}
                     }
@@ -3442,10 +3460,10 @@ impl Shell {
                 // Mouse work on the first bar: "drag 40 900", "click 20", "right 20".
                 "drag" => {
                     let (a, b) = arg.split_once(' ').map_or((0, 0), |(a, b)| (a.parse().unwrap_or(0), b.parse().unwrap_or(0)));
-                    let (w, y) = (self.bars[0].hwnd, self.bars[0].rect.h() / 2);
-                    self.handle(Ev::Down(w, a, y));
-                    self.handle(Ev::Move(w, b, y));
-                        self.handle(Ev::Click(w, Button::Left, b, y));
+                    let (w, a, b) = (self.bars[0].hwnd, self.bars[0].point(a), self.bars[0].point(b));
+                    self.handle(Ev::Down(w, a.0, a.1));
+                    self.handle(Ev::Move(w, b.0, b.1));
+                    self.handle(Ev::Click(w, Button::Left, b.0, b.1));
                 }
                 // Pins or unpins as the switch does, with a tray window like the real one.
                 "pin" => {
@@ -3464,13 +3482,13 @@ impl Shell {
                 "mouse" => self.pretend = arg.split_once(' ').and_then(|(a, b)| Some(Point { x: a.parse().ok()?, y: b.parse().ok()? })),
                 "hold" => {
                     let (a, b) = arg.split_once(' ').map_or((0, 0), |(a, b)| (a.parse().unwrap_or(0), b.parse().unwrap_or(0)));
-                    let (w, y) = (self.bars[0].hwnd, self.bars[0].rect.h() / 2);
-                    self.handle(Ev::Down(w, a, y));
-                    self.handle(Ev::Move(w, b, y));
+                    let (w, a, b) = (self.bars[0].hwnd, self.bars[0].point(a), self.bars[0].point(b));
+                    self.handle(Ev::Down(w, a.0, a.1));
+                    self.handle(Ev::Move(w, b.0, b.1));
                 }
                 "click" | "right" => {
-                    let (w, y) = (self.bars[0].hwnd, self.bars[0].rect.h() / 2);
-                    self.handle(Ev::Click(w, if what == "click" { Button::Left } else { Button::Right }, arg.parse().unwrap_or(0), y));
+                    let (w, p) = (self.bars[0].hwnd, self.bars[0].point(arg.parse().unwrap_or(0)));
+                    self.handle(Ev::Click(w, if what == "click" { Button::Left } else { Button::Right }, p.0, p.1));
                 }
                 // Stand-ins, because the real icons only come to the real shell.
                 #[cfg(debug_assertions)]

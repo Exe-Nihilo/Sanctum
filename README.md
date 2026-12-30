@@ -64,6 +64,10 @@ After a change to one of these, build the programs that use it too.
 - The cog at the bottom of these opens the matching page of Windows' settings.
 - **Background apps**: the small arrow lists them by name. Click and right
   click work as on any tray icon; the pin keeps an icon on the bar.
+- **Side of the screen**, in Settings > Bar: bottom, top, left or right. The marks
+  of open windows are always next to the edge of the screen. On the left and the
+  right the bar is upright: values go under their icons, the clock is in lines
+  and the window title is turned.
 - **Space**: "Space at the ends" and "Space between sections" are sliders in
   Settings > Bar.
 - **Full screen**: a game or video hides the bar on its own screen, and the bar
@@ -196,6 +200,8 @@ app is in which. A section with nothing to show has no box.
 `space` takes all free room and `gap` is a small one. Alone between two `|`
 they are room between sections, next to other parts they are room inside one.
 Two `space`s put what is between them in the middle of the screen.
+"position" is the side of the screen: "bottom" (also when left out), "top",
+"left" or "right". On an upright bar "left" and "right" below mean top and bottom.
 "backdrop" is what is behind the sections: "bar" is one background from end to
 end, "sections" draws only the sections, and "auto" takes the first while the
 bar is pinned and the second while it hides. "justify" lines up all sections:
