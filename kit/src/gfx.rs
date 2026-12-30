@@ -509,6 +509,29 @@ pub fn panel(c: &mut Canvas, t: &theme::Theme, scale: f32, edge: Rgb) {
     c.stroke(all, radius, t.border * scale, edge);
 }
 
+/// Close, maximise and minimise at the right end of a window's top strip, in that
+/// order. `mid` is the middle of what else is in the strip. Maximised they fill the
+/// corner of the screen, so the mouse can't miss them; in a window they are small.
+/// Returns where each one can be clicked. Grimoire draws its own the same way.
+pub fn window_buttons(c: &Canvas, t: &theme::Theme, scale: f32, strip: Rect, mid: i32, whole: bool, hot: Option<usize>) -> [Rect; 3] {
+    let px = |n: f32| (n * scale).round() as i32;
+    let (wide, end) = if whole { (px(46.0), strip.r) } else { (px(30.0), strip.r - px(6.0)) };
+    [0, 1, 2].map(|i| {
+        let r = Rect { l: end - wide * (i as i32 + 1), r: end - wide * i as i32, ..strip };
+        let (w, h) = (px(28.0), px(26.0).min(strip.h()));
+        let small = Rect::new(r.l + (wide - w) / 2, mid - h / 2, w, h);
+        let (seen, radius) = if whole { (r, 0.0) } else { (small, (t.radius * 0.5).min(8.0) * scale) };
+        let hot = hot == Some(i);
+        if hot {
+            let (color, a) = if i == 0 { (t.ansi[1], 1.0) } else { t.hover() };
+            c.fill(seen, radius, color, a);
+        }
+        let glyph = ["\u{E8BB}", if whole { "\u{E923}" } else { "\u{E922}" }, "\u{E921}"][i];
+        c.text(seen, Align::Center, GLYPHS, 10.0 * scale, if hot && i == 0 { t.bg } else { t.fg }, glyph);
+        r
+    })
+}
+
 pub fn look(t: &theme::Theme, scale: f32, boxes: Vec<Rect>, radius: f32, edge: Rgb) -> Look {
     Look { boxes, radius, scale, tint: t.bg, amount: t.cover(), lit: t.border > 0.0, edge }
 }
